@@ -1,0 +1,6 @@
+{
+  "appId": "com.easyincome.app",
+  "appName": "EasyIncome",
+  "webDir": "dist",
+  "server": { "androidScheme": "https" }
+}
