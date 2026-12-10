@@ -1,0 +1,540 @@
+import { createClient } from '@supabase/supabase-js';
+import './style.css';
+
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+
+const supabase = SUPABASE_URL && SUPABASE_ANON_KEY
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+  : null;
+
+const app = document.querySelector('#app');
+let session = null;
+let profile = null;
+let activePage = 'home';
+
+const money = n => `৳${Number(n || 0).toLocaleString('en-BD', { maximumFractionDigits: 2 })}`;
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+
+function notice(msg, bad = false) {
+  const el = document.querySelector('#notice');
+  if (el) {
+    el.textContent = msg;
+    el.className = `notice ${bad ? 'bad' : ''}`;
+    el.hidden = false;
+  }
+}
+
+function hideNotice() {
+  const el = document.querySelector('#notice');
+  if (el) el.hidden = true;
+}
+
+function shell(content) {
+  app.innerHTML = `
+    <header class="top">
+      <div class="brand">🌱 EasyIncome</div>
+      <a class="download" href="/app-release.apk" download>⬇ App Download</a>
+    </header>
+    <main>${content}</main>
+    <div id="notice" class="notice" hidden></div>
+  `;
+}
+
+function setupScreen() {
+  shell(`
+    <section class="hero">
+      <div class="pill">সহজ • নিরাপদ • স্বচ্ছ</div>
+      <h1>EasyIncome-এ স্বাগতম</h1>
+      <p>আপনার অ্যাকাউন্টে প্রবেশ করুন অথবা নতুন অ্যাকাউন্ট তৈরি করুন।</p>
+    </section>
+
+    <section class="panel">
+      <div class="tabs">
+        <button class="tab selected" data-tab="login">Login</button>
+        <button class="tab" data-tab="register">Create Account</button>
+      </div>
+
+      <form id="authForm">
+        <label>Email</label>
+        <input name="email" type="email" required placeholder="আপনার ইমেইল">
+
+        <label>Password</label>
+        <input name="password" type="password" minlength="6" required placeholder="কমপক্ষে ৬ অক্ষর">
+
+        <div id="extraFields" hidden>
+          <label>নাম</label>
+          <input name="full_name" placeholder="আপনার নাম">
+
+          <label>Referral Code (ঐচ্ছিক)</label>
+          <input name="referral_code" placeholder="Referral code">
+        </div>
+
+        <button class="primary" type="submit" id="authSubmit">Login</button>
+      </form>
+
+      <p class="muted small">পাসওয়ার্ড কারও সঙ্গে শেয়ার করবেন না।</p>
+    </section>
+  `);
+
+  let mode = 'login';
+
+  document.querySelectorAll('[data-tab]').forEach(b => {
+    b.onclick = () => {
+      mode = b.dataset.tab;
+
+      document.querySelectorAll('[data-tab]').forEach(x => {
+        x.classList.toggle('selected', x === b);
+      });
+
+      document.querySelector('#extraFields').hidden = mode !== 'register';
+      document.querySelector('#authSubmit').textContent =
+        mode === 'register' ? 'Create Account' : 'Login';
+    };
+  });
+
+  document.querySelector('#authForm').onsubmit = async e => {
+    e.preventDefault();
+    hideNotice();
+
+    if (!supabase) {
+      return notice('Supabase URL ও Key সেট করুন।', true);
+    }
+
+    const fd = new FormData(e.target);
+    const email = fd.get('email').trim();
+    const password = fd.get('password');
+
+    try {
+      if (mode === 'register') {
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: {
+              full_name: fd.get('full_name'),
+              referral_code: fd.get('referral_code')
+            }
+          }
+        });
+
+        if (error) throw error;
+        notice('অ্যাকাউন্ট তৈরি হয়েছে। এখন Login করুন।');
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email,
+          password
+        });
+
+        if (error) throw error;
+        await boot();
+      }
+    } catch (err) {
+      notice(err.message || 'কাজটি সম্পন্ন হয়নি।', true);
+    }
+  };
+}
+
+async function loadProfile() {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', session.user.id)
+    .single();
+
+  if (error) throw error;
+  profile = data;
+}
+
+function nav() {
+  const items = [
+    ['home', '⌂', 'Home'],
+    ['deposit', '↓', 'Deposit'],
+    ['withdraw', '↑', 'Withdraw'],
+    ['projects', '▦', 'Projects'],
+    ['referral', '♧', 'Referral']
+  ];
+
+  if (profile?.is_admin) items.push(['admin', '⚙', 'Admin']);
+
+  return `
+    <nav class="nav">
+      ${items.map(([id, ic, title]) => `
+        <button data-page="${id}" class="${activePage === id ? 'on' : ''}">
+          <b>${ic}</b><span>${title}</span>
+        </button>
+      `).join('')}
+    </nav>
+  `;
+}
+
+function dashboard() {
+  shell(`
+    <div class="welcome">
+      <div>
+        <span class="muted">স্বাগতম</span>
+        <h2>${esc(profile.full_name || session.user.email)}</h2>
+      </div>
+      <button class="outline" id="logout">Logout</button>
+    </div>
+
+    <section class="balance">
+      <span>মোট Main Balance</span>
+      <strong>${money(profile.main_balance)}</strong>
+      <div class="balance-row">
+        <span>Bonus Balance</span>
+        <b>${money(profile.bonus_balance)}</b>
+      </div>
+    </section>
+
+    <div class="quick">
+      ${[
+        ['deposit', '↓', 'Deposit'],
+        ['withdraw', '↑', 'Withdraw'],
+        ['projects', '▦', 'Projects'],
+        ['referral', '♧', 'Referral']
+      ].map(([id, ic, title]) => `
+        <button data-page="${id}"><i>${ic}</i>${title}</button>
+      `).join('')}
+    </div>
+
+    <section class="panel">
+      <h3>সাম্প্রতিক লেনদেন</h3>
+      <div id="recent" class="muted">লোড হচ্ছে…</div>
+    </section>
+
+    ${nav()}
+  `);
+
+  document.querySelector('#logout').onclick = async () => {
+    await supabase.auth.signOut();
+    session = null;
+    profile = null;
+    setupScreen();
+  };
+
+  wireNav();
+  loadRecent();
+}
+
+async function loadRecent() {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('type,amount,status,created_at')
+    .order('created_at', { ascending: false })
+    .limit(5);
+
+  const el = document.querySelector('#recent');
+  if (!el) return;
+
+  el.innerHTML = error
+    ? 'লেনদেন দেখানো যাচ্ছে না।'
+    : (data.length
+      ? data.map(x => `
+          <div class="tx">
+            <span>${esc(x.type)}
+              <small>${new Date(x.created_at).toLocaleDateString('bn-BD')}</small>
+            </span>
+            <b>${money(x.amount)} <small>${esc(x.status)}</small></b>
+          </div>
+        `).join('')
+      : 'এখনো কোনো লেনদেন নেই।');
+}
+
+function page(title, body) {
+  shell(`
+    <div class="pagehead">
+      <button class="back" data-page="home">←</button>
+      <h2>${title}</h2>
+    </div>
+    ${body}
+    ${nav()}
+  `);
+
+  wireNav();
+}
+
+function formPage(type) {
+  const isDep = type === 'deposit';
+
+  page(
+    isDep ? 'Deposit Request' : 'Withdraw Request',
+    `
+      <section class="panel">
+        <p class="muted">
+          ${isDep ? 'সর্বনিম্ন Deposit ৳২০০' : 'সর্বনিম্ন Withdraw ৳৫০০'}
+        </p>
+
+        ${isDep
+          ? `<div class="paybox">
+               <span>Admin-এর পেমেন্ট নম্বর</span>
+               <b id="payNumber">লোড হচ্ছে…</b>
+             </div>`
+          : `<label>পেমেন্ট মাধ্যম</label>
+             <select name="method">
+               <option>bKash</option>
+               <option>Nagad</option>
+             </select>`
+        }
+
+        <form id="moneyForm">
+          <label>পরিমাণ (৳)</label>
+          <input name="amount" type="number"
+            min="${isDep ? 200 : 500}" step="1" required
+            placeholder="টাকার পরিমাণ">
+
+          ${isDep
+            ? `<label>যে নম্বর থেকে পাঠিয়েছেন</label>
+               <input name="sender_number" required placeholder="মোবাইল নম্বর">
+               <label>Transaction ID</label>
+               <input name="trx_id" required placeholder="TrxID">`
+            : `<label>আপনার টাকা গ্রহণের নম্বর</label>
+               <input name="payout_number" required placeholder="বিকাশ/নগদ নম্বর">`
+          }
+
+          <button class="primary">Request Submit</button>
+        </form>
+
+        <p class="muted small">অনুরোধ Admin যাচাই করার পর আপডেট হবে।</p>
+      </section>
+    `
+  );
+
+  if (isDep) {
+    supabase.from('settings')
+      .select('value')
+      .eq('key', 'payment_number')
+      .maybeSingle()
+      .then(({ data }) => {
+        const x = document.querySelector('#payNumber');
+        if (x) x.textContent = data?.value || 'Admin এখনো নম্বর দেননি';
+      });
+  }
+
+  document.querySelector('#moneyForm').onsubmit = async e => {
+    e.preventDefault();
+
+    const fd = new FormData(e.target);
+
+    try {
+      const payload = {
+        p_type: type,
+        p_amount: Number(fd.get('amount')),
+        p_details: isDep
+          ? {
+              sender_number: fd.get('sender_number'),
+              trx_id: fd.get('trx_id')
+            }
+          : {
+              method: fd.get('method'),
+              payout_number: fd.get('payout_number')
+            }
+      };
+
+      const { error } = await supabase.rpc('create_money_request', payload);
+      if (error) throw error;
+
+      notice('অনুরোধ জমা হয়েছে। Admin যাচাই করবেন।');
+      e.target.reset();
+    } catch (err) {
+      notice(err.message || 'অনুরোধ জমা হয়নি।', true);
+    }
+  };
+}
+
+async function projectsPage() {
+  page('Projects', '<section class="panel" id="projectList">লোড হচ্ছে…</section>');
+
+  const { data, error } = await supabase
+    .from('projects')
+    .select('*')
+    .eq('is_active', true)
+    .order('created_at', { ascending: false });
+
+  const el = document.querySelector('#projectList');
+  if (!el) return;
+
+  el.innerHTML = error
+    ? 'Project লোড করা যায়নি।'
+    : (data.length
+      ? data.map(p => `
+          <article class="project">
+            <div>
+              <h3>${esc(p.name)}</h3>
+              <p>${esc(p.description || '')}</p>
+              <b>${money(p.price)}</b>
+            </div>
+            ${p.image_url ? `<img src="${esc(p.image_url)}" alt="">` : ''}
+          </article>
+        `).join('')
+      : 'এখনো কোনো Project নেই।');
+}
+
+async function referralPage() {
+  page('Referral', `
+    <section class="panel">
+      <h3>আপনার Referral Code</h3>
+      <div class="code">${esc(profile.referral_code || 'তৈরি হয়নি')}</div>
+      <button class="primary" id="copyRef">Copy Referral Code</button>
+      <p>যোগ্য নতুন সদস্যের শর্ত পূরণ হলে Referral Bonus ৳৯৯ যোগ হবে।</p>
+      <p class="muted small">Bonus প্রদানের নিয়ম Admin সেটিংস অনুযায়ী হবে।</p>
+    </section>
+  `);
+
+  document.querySelector('#copyRef').onclick = async () => {
+    await navigator.clipboard.writeText(profile.referral_code || '');
+    notice('Referral code কপি হয়েছে।');
+  };
+}
+
+async function adminPage() {
+  page('Admin Panel', `
+    <section class="panel">
+      <h3>Pending Requests</h3>
+      <div id="adminRequests">লোড হচ্ছে…</div>
+    </section>
+
+    <section class="panel">
+      <h3>Settings</h3>
+      <form id="settingsForm">
+        <label>Deposit নম্বর</label>
+        <input name="payment_number" placeholder="বিকাশ/নগদ নম্বর" required>
+        <button class="primary">Save Number</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h3>নতুন Project</h3>
+      <form id="projectForm">
+        <label>Project Name</label>
+        <input name="name" required>
+        <label>Price</label>
+        <input name="price" type="number" min="0" required>
+        <label>Image URL (ঐচ্ছিক)</label>
+        <input name="image_url">
+        <label>Description</label>
+        <textarea name="description"></textarea>
+        <button class="primary">Add Project</button>
+      </form>
+    </section>
+  `);
+
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('id,user_id,type,amount,details,created_at')
+    .eq('status', 'pending')
+    .order('created_at');
+
+  const box = document.querySelector('#adminRequests');
+
+  box.innerHTML = error
+    ? 'রিকোয়েস্ট লোড হয়নি।'
+    : (data.length
+      ? data.map(x => `
+          <div class="adminrow">
+            <div>
+              <b>${esc(x.type)} • ${money(x.amount)}</b>
+              <small>${esc(x.user_id)}<br>${esc(JSON.stringify(x.details || {}))}</small>
+            </div>
+            <div>
+              <button class="approve" data-id="${x.id}" data-status="approved">Approve</button>
+              <button class="reject" data-id="${x.id}" data-status="rejected">Reject</button>
+            </div>
+          </div>
+        `).join('')
+      : 'Pending request নেই।');
+
+  box.querySelectorAll('[data-id]').forEach(b => {
+    b.onclick = async () => {
+      const { error } = await supabase.rpc('review_money_request', {
+        p_transaction_id: b.dataset.id,
+        p_new_status: b.dataset.status
+      });
+
+      if (error) notice(error.message, true);
+      else {
+        notice('Request আপডেট হয়েছে।');
+        adminPage();
+      }
+    };
+  });
+
+  document.querySelector('#settingsForm').onsubmit = async e => {
+    e.preventDefault();
+
+    const v = new FormData(e.target).get('payment_number');
+
+    const { error } = await supabase.from('settings').upsert({
+      key: 'payment_number',
+      value: v,
+      updated_at: new Date().toISOString()
+    });
+
+    notice(error?.message || 'পেমেন্ট নম্বর সেভ হয়েছে।', !!error);
+  };
+
+  document.querySelector('#projectForm').onsubmit = async e => {
+    e.preventDefault();
+
+    const f = new FormData(e.target);
+
+    const { error } = await supabase.from('projects').insert({
+      name: f.get('name'),
+      price: Number(f.get('price')),
+      image_url: f.get('image_url') || null,
+      description: f.get('description') || '',
+      is_active: true
+    });
+
+    notice(error?.message || 'Project যোগ হয়েছে।', !!error);
+    if (!error) e.target.reset();
+  };
+}
+
+function wireNav() {
+  document.querySelectorAll('[data-page]').forEach(b => {
+    b.onclick = () => go(b.dataset.page);
+  });
+}
+
+async function go(p) {
+  activePage = p;
+
+  if (p === 'home') return dashboard();
+  if (p === 'deposit' || p === 'withdraw') return formPage(p);
+  if (p === 'projects') return projectsPage();
+  if (p === 'referral') return referralPage();
+  if (p === 'admin' && profile.is_admin) return adminPage();
+
+  return dashboard();
+}
+
+async function boot() {
+  if (!supabase) {
+    setupScreen();
+    return;
+  }
+
+  const { data } = await supabase.auth.getSession();
+  session = data.session;
+
+  if (!session) {
+    setupScreen();
+    return;
+  }
+
+  try {
+    await loadProfile();
+    await go('home');
+  } catch (e) {
+    await supabase.auth.signOut();
+    session = null;
+    setupScreen();
+    notice('Profile তৈরি হয়নি। Supabase SQL ধাপগুলো সম্পন্ন করুন।', true);
+  }
+}
+
+boot();
