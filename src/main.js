@@ -534,6 +534,132 @@ async function referralPage() {
   };
 }
 
+/* নতুন Project Edit ফাংশন */
+async function loadAdminProjects() {
+  const box = document.querySelector('#adminProjectList');
+  if (!box) return;
+
+  box.textContent = 'Project লোড হচ্ছে…';
+
+  const { data, error } = await supabase
+    .from('projects')
+    .select('id,name,price,daily_reward,image_url,description,is_active')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    box.textContent = 'Project লোড হয়নি: ' + error.message;
+    return;
+  }
+
+  if (!data?.length) {
+    box.textContent = 'কোনো Project পাওয়া যায়নি।';
+    return;
+  }
+
+  box.innerHTML = data.map(p => `
+    <div class="adminrow">
+      <div>
+        <b>${esc(p.name)}</b>
+        <small>
+          Price: ${money(p.price)}<br>
+          Daily Reward: ${money(p.daily_reward)}
+        </small>
+      </div>
+      <button class="outline" type="button" data-edit-project="${esc(p.id)}">
+        Edit Project
+      </button>
+    </div>
+
+    <form class="panel" data-edit-form="${esc(p.id)}" hidden>
+      <h3>Project Edit</h3>
+
+      <label>Project Name</label>
+      <input name="name" value="${esc(p.name)}" required>
+
+      <label>Project Price (৳)</label>
+      <input name="price" type="number" min="1" step="0.01"
+        value="${esc(p.price)}" required>
+
+      <label>দৈনিক Reward Amount (৳)</label>
+      <input name="daily_reward" type="number" min="0" step="0.01"
+        value="${esc(p.daily_reward ?? 0)}" required>
+
+      <label>Image URL</label>
+      <input name="image_url" value="${esc(p.image_url || '')}">
+
+      <label>Description</label>
+      <textarea name="description">${esc(p.description || '')}</textarea>
+
+      <button class="primary" type="submit">Save Changes</button>
+      <button class="outline" type="button" data-cancel-edit="${esc(p.id)}">
+        Cancel
+      </button>
+    </form>
+  `).join('');
+
+  box.querySelectorAll('[data-edit-project]').forEach(btn => {
+    btn.onclick = () => {
+      const form = box.querySelector(
+        `[data-edit-form="${btn.dataset.editProject}"]`
+      );
+
+      if (form) {
+        form.hidden = !form.hidden;
+      }
+    };
+  });
+
+  box.querySelectorAll('[data-cancel-edit]').forEach(btn => {
+    btn.onclick = () => {
+      const form = box.querySelector(
+        `[data-edit-form="${btn.dataset.cancelEdit}"]`
+      );
+
+      if (form) form.hidden = true;
+    };
+  });
+
+  box.querySelectorAll('[data-edit-form]').forEach(form => {
+    form.onsubmit = async e => {
+      e.preventDefault();
+
+      const fd = new FormData(form);
+      const price = Number(fd.get('price'));
+      const dailyReward = Number(fd.get('daily_reward'));
+
+      if (!Number.isFinite(price) || price <= 0 ||
+          !Number.isFinite(dailyReward) || dailyReward < 0) {
+        return notice('Project Price ও Daily Reward Amount সঠিকভাবে লিখুন।', true);
+      }
+
+      const saveButton = form.querySelector('button[type="submit"]');
+      saveButton.disabled = true;
+      saveButton.textContent = 'Saving…';
+
+      const { error } = await supabase
+        .from('projects')
+        .update({
+          name: fd.get('name'),
+          price,
+          daily_reward: dailyReward,
+          image_url: fd.get('image_url') || null,
+          description: fd.get('description') || ''
+        })
+        .eq('id', form.dataset.editForm);
+
+      if (error) {
+        notice('Project Update হয়নি: ' + error.message, true);
+        saveButton.disabled = false;
+        saveButton.textContent = 'Save Changes';
+        return;
+      }
+
+      notice('Project সফলভাবে Update হয়েছে।');
+      await loadAdminProjects();
+    };
+  });
+}
+
 async function adminPage() {
   if (!profile?.is_admin) return dashboard();
 
@@ -547,6 +673,12 @@ async function adminPage() {
       <h3>Pending Claim Requests</h3>
       <p class="muted small">প্রতিটি Claim যাচাই করে প্রকৃত আয় বা Reward Budget অনুযায়ী অনুমোদিত Amount লিখুন।</p>
       <div id="adminClaims">লোড হচ্ছে…</div>
+    </section>
+
+    <!-- নতুন Project Edit অপশন -->
+    <section class="panel">
+      <h3>Project Editing</h3>
+      <div id="adminProjectList">লোড হচ্ছে…</div>
     </section>
 
     <section class="panel">
@@ -727,6 +859,9 @@ async function adminPage() {
       };
     });
   }
+
+  // Admin-এর Project Edit List লোড
+  await loadAdminProjects();
 
   // Save payment number
   document.querySelector('#settingsForm').onsubmit = async e => {
