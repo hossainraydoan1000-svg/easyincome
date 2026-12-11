@@ -33,6 +33,94 @@ function hideNotice() {
   if (el) el.hidden = true;
 }
 
+/* Home Page Notice Bar */
+function noticeBar() {
+  return `
+    <style>
+      .home-notice-bar {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        box-sizing: border-box;
+        overflow: hidden;
+        padding: 9px 12px;
+        margin: 0 0 14px;
+        background: #ecfdf5;
+        color: #15803d;
+        border: 1px solid #bbf7d0;
+        border-radius: 7px;
+      }
+
+      .home-notice-label {
+        flex-shrink: 0;
+        font-size: 11px;
+        font-weight: 800;
+      }
+
+      .home-notice-track {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+
+      .home-notice-text {
+        display: inline-block;
+        min-width: 100%;
+        white-space: nowrap;
+        font-size: 13px;
+        font-weight: 600;
+        animation: easyIncomeNoticeMove 18s linear infinite;
+      }
+
+      .home-notice-bar:hover .home-notice-text {
+        animation-play-state: paused;
+      }
+
+      @keyframes easyIncomeNoticeMove {
+        0% {
+          transform: translateX(100%);
+        }
+        100% {
+          transform: translateX(-100%);
+        }
+      }
+    </style>
+
+    <div id="homeNoticeBar" class="home-notice-bar" hidden>
+      <strong class="home-notice-label">📢 NOTICE</strong>
+      <div class="home-notice-track">
+        <span id="homeNoticeText" class="home-notice-text"></span>
+      </div>
+    </div>
+  `;
+}
+
+/* Database থেকে Home Notice লোড */
+async function loadHomeNotice() {
+  if (!supabase) return;
+
+  const bar = document.querySelector('#homeNoticeBar');
+  const text = document.querySelector('#homeNoticeText');
+
+  if (!bar || !text) return;
+
+  const { data, error } = await supabase
+    .from('settings')
+    .select('value')
+    .eq('key', 'home_notice')
+    .maybeSingle();
+
+  if (error || !data?.value) {
+    bar.hidden = true;
+    return;
+  }
+
+  text.textContent = String(data.value);
+  bar.hidden = false;
+}
+
 function shell(content) {
   app.innerHTML = `
     <header class="top">
@@ -174,6 +262,8 @@ function nav() {
 
 function dashboard() {
   shell(`
+    ${noticeBar()}
+
     <div class="welcome">
       <div>
         <span class="muted">স্বাগতম</span>
@@ -220,6 +310,7 @@ function dashboard() {
 
   wireNav();
   loadRecent();
+  loadHomeNotice();
 }
 
 async function loadRecent() {
@@ -686,6 +777,29 @@ async function adminPage() {
       <div id="adminProjectList">লোড হচ্ছে…</div>
     </section>
 
+    <!-- নতুন Notice Management -->
+    <section class="panel">
+      <h3>📢 Website Notice Board</h3>
+      <p class="muted small">
+        এখানে লিখলে Home Page-এর উপরে চলমান নোটিশ হিসেবে দেখা যাবে।
+      </p>
+
+      <form id="noticeForm">
+        <label>নোটিশ লিখুন</label>
+        <textarea
+          name="home_notice"
+          rows="3"
+          maxlength="500"
+          placeholder="আপনার নোটিশ লিখুন..."
+        ></textarea>
+
+        <button class="primary" type="submit">Save Notice</button>
+        <button class="outline" type="button" id="deleteNotice">
+          Delete Notice
+        </button>
+      </form>
+    </section>
+
     <section class="panel">
       <h3>Settings</h3>
       <form id="settingsForm">
@@ -897,6 +1011,80 @@ async function adminPage() {
   }
 
   await loadAdminProjects();
+
+  /* Load Existing Notice */
+  const noticeResult = await supabase
+    .from('settings')
+    .select('value')
+    .eq('key', 'home_notice')
+    .maybeSingle();
+
+  const noticeForm = document.querySelector('#noticeForm');
+
+  if (noticeForm) {
+    noticeForm.elements.home_notice.value =
+      noticeResult.data?.value || '';
+
+    /* Save Notice */
+    noticeForm.onsubmit = async e => {
+      e.preventDefault();
+
+      const value = String(
+        new FormData(noticeForm).get('home_notice') || ''
+      ).trim();
+
+      if (!value) {
+        return notice('নোটিশ লিখুন।', true);
+      }
+
+      const saveButton = noticeForm.querySelector('button[type="submit"]');
+      saveButton.disabled = true;
+      saveButton.textContent = 'Saving…';
+
+      const { error } = await supabase.from('settings').upsert({
+        key: 'home_notice',
+        value,
+        updated_at: new Date().toISOString()
+      });
+
+      saveButton.disabled = false;
+      saveButton.textContent = 'Save Notice';
+
+      if (error) {
+        notice('নোটিশ সেভ হয়নি: ' + error.message, true);
+      } else {
+        notice('নোটিশ সফলভাবে সেভ হয়েছে।');
+      }
+    };
+
+    /* Delete Notice */
+    document.querySelector('#deleteNotice').onclick = async () => {
+      if (!confirm('আপনি কি Home Page-এর নোটিশ মুছে ফেলতে চান?')) {
+        return;
+      }
+
+      const deleteButton = document.querySelector('#deleteNotice');
+      deleteButton.disabled = true;
+
+      const { error } = await supabase
+        .from('settings')
+        .delete()
+        .eq('key', 'home_notice');
+
+      deleteButton.disabled = false;
+
+      if (error) {
+        notice('নোটিশ মুছতে সমস্যা হয়েছে: ' + error.message, true);
+      } else {
+        notice('নোটিশ মুছে ফেলা হয়েছে।');
+        noticeForm.elements.home_notice.value = '';
+      }
+    };
+  }
+
+  if (noticeResult.error) {
+    notice('নোটিশ লোড হয়নি: ' + noticeResult.error.message, true);
+  }
 
   // Save Payment Number
   document.querySelector('#settingsForm').onsubmit = async e => {
