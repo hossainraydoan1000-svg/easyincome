@@ -155,6 +155,7 @@ function nav() {
     ['deposit', '↓', 'Deposit'],
     ['withdraw', '↑', 'Withdraw'],
     ['projects', '▦', 'Projects'],
+    ['myprojects', '▣', 'My Projects'],
     ['referral', '♧', 'Referral']
   ];
 
@@ -195,6 +196,7 @@ function dashboard() {
         ['deposit', '↓', 'Deposit'],
         ['withdraw', '↑', 'Withdraw'],
         ['projects', '▦', 'Projects'],
+        ['myprojects', '▣', 'My Projects'],
         ['referral', '♧', 'Referral']
       ].map(([id, ic, title]) => `
         <button data-page="${id}"><i>${ic}</i>${title}</button>
@@ -345,8 +347,14 @@ function formPage(type) {
   };
 }
 
+// Project list and purchase
 async function projectsPage() {
-  page('Projects', '<section class="panel" id="projectList">লোড হচ্ছে…</section>');
+  page('Projects', `
+    <section class="panel">
+      <p class="muted">Project কিনতে Main Balance ব্যবহার হবে। কেনার আগে Project-এর বিবরণ ভালোভাবে দেখুন।</p>
+      <div id="projectList">লোড হচ্ছে…</div>
+    </section>
+  `);
 
   const { data, error } = await supabase
     .from('projects')
@@ -357,20 +365,150 @@ async function projectsPage() {
   const el = document.querySelector('#projectList');
   if (!el) return;
 
-  el.innerHTML = error
-    ? 'Project লোড করা যায়নি।'
-    : (data.length
-      ? data.map(p => `
-          <article class="project">
-            <div>
-              <h3>${esc(p.name)}</h3>
-              <p>${esc(p.description || '')}</p>
-              <b>${money(p.price)}</b>
-            </div>
-            ${p.image_url ? `<img src="${esc(p.image_url)}" alt="">` : ''}
-          </article>
-        `).join('')
-      : 'এখনো কোনো Project নেই।');
+  if (error) {
+    el.textContent = 'Project লোড করা যায়নি: ' + error.message;
+    return;
+  }
+
+  el.innerHTML = data.length
+    ? data.map(p => `
+        <article class="project">
+          <div>
+            <h3>${esc(p.name)}</h3>
+            <p>${esc(p.description || '')}</p>
+            <b>${money(p.price)}</b>
+            <p class="muted small">মেয়াদ: ৪৫ দিন</p>
+            <button class="primary" data-buy="${esc(p.id)}">Buy Project</button>
+          </div>
+          ${p.image_url ? `<img src="${esc(p.image_url)}" alt="">` : ''}
+        </article>
+      `).join('')
+    : 'এখনো কোনো Project নেই।';
+
+  el.querySelectorAll('[data-buy]').forEach(btn => {
+    btn.onclick = async () => {
+      if (!confirm('এই Project Main Balance দিয়ে কিনতে চান?')) return;
+
+      btn.disabled = true;
+
+      try {
+        const { error } = await supabase.rpc('buy_project', {
+          p_project_id: btn.dataset.buy
+        });
+
+        if (error) throw error;
+
+        await loadProfile();
+        notice('Project কেনা সফল হয়েছে। My Projects-এ দেখুন।');
+        await projectsPage();
+      } catch (err) {
+        notice(err.message || 'Project কেনা যায়নি।', true);
+        btn.disabled = false;
+      }
+    };
+  });
+}
+
+// Purchased projects and claim requests
+async function myProjectsPage() {
+  page('My Projects', `
+    <section class="panel">
+      <h3>আপনার কেনা Project</h3>
+      <div id="myProjectList">লোড হচ্ছে…</div>
+    </section>
+  `);
+
+  const { data, error } = await supabase
+    .from('user_projects')
+    .select('*, projects(name, description, price)')
+    .eq('user_id', session.user.id)
+    .order('purchased_at', { ascending: false });
+
+  const el = document.querySelector('#myProjectList');
+  if (!el) return;
+
+  if (error) {
+    el.textContent = 'Project লোড হয়নি: ' + error.message;
+    return;
+  }
+
+  if (!data.length) {
+    el.textContent = 'আপনি এখনো কোনো Project কেনেননি।';
+    return;
+  }
+
+  el.innerHTML = data.map(up => {
+    const expired = up.expires_at && new Date(up.expires_at) <= new Date();
+    const active = up.status === 'active' && !expired;
+
+    return `
+      <article class="project">
+        <div>
+          <h3>${esc(up.projects?.name || 'Project')}</h3>
+          <p>${esc(up.projects?.description || '')}</p>
+          <p>কেনার মূল্য: <b>${money(up.purchase_price)}</b></p>
+          <p class="muted small">
+            কেনার তারিখ: ${up.purchased_at ? new Date(up.purchased_at).toLocaleDateString('bn-BD') : '—'}
+          </p>
+          <p class="muted small">
+            শেষ হওয়ার তারিখ: ${up.expires_at ? new Date(up.expires_at).toLocaleDateString('bn-BD') : '—'}
+          </p>
+          <p><b>অবস্থা:</b> ${active ? 'Active' : 'মেয়াদ শেষ / Inactive'}</p>
+          ${active
+            ? `<button class="primary" data-claim="${esc(up.id)}">Claim Request</button>`
+            : ''}
+        </div>
+      </article>
+    `;
+  }).join('');
+
+  el.querySelectorAll('[data-claim]').forEach(btn => {
+    btn.onclick = async () => {
+      if (!confirm('এই Project-এর জন্য আজকের Claim Request জমা দেবেন?')) return;
+
+      btn.disabled = true;
+
+      try {
+        const { error } = await supabase.rpc('request_project_claim', {
+          p_user_project_id: btn.dataset.claim
+        });
+
+        if (error) throw error;
+
+        notice('Claim Request জমা হয়েছে। Admin যাচাই করবেন।');
+        await myProjectsPage();
+      } catch (err) {
+        notice(err.message || 'Claim Request জমা হয়নি।', true);
+        btn.disabled = false;
+      }
+    };
+  });
+
+  const { data: claims, error: claimError } = await supabase
+    .from('project_claim_requests')
+    .select('id, requested_amount, approved_amount, status, created_at')
+    .eq('user_id', session.user.id)
+    .order('created_at', { ascending: false })
+    .limit(20);
+
+  const current = document.querySelector('#myProjectList');
+  if (!current || claimError) return;
+
+  current.insertAdjacentHTML('beforeend', `
+    <section class="panel">
+      <h3>Claim History</h3>
+      ${claims.length ? claims.map(c => `
+        <div class="tx">
+          <span>
+            ${new Date(c.created_at).toLocaleDateString('bn-BD')}
+            <small>${esc(c.status)}</small>
+          </span>
+          <b>${c.status === 'approved' ? money(c.approved_amount) : '—'}</b>
+        </div>
+      `).join('') : '<p class="muted">এখনো Claim Request নেই।</p>'}
+      <p class="muted small">Admin অনুমোদন করলে Reward Main Balance-এ যোগ হবে।</p>
+    </section>
+  `);
 }
 
 async function referralPage() {
@@ -385,8 +523,12 @@ async function referralPage() {
   `);
 
   document.querySelector('#copyRef').onclick = async () => {
-    await navigator.clipboard.writeText(profile.referral_code || '');
-    notice('Referral code কপি হয়েছে।');
+    try {
+      await navigator.clipboard.writeText(profile.referral_code || '');
+      notice('Referral code কপি হয়েছে।');
+    } catch {
+      notice('কপি করা যায়নি।', true);
+    }
   };
 }
 
@@ -395,6 +537,12 @@ async function adminPage() {
     <section class="panel">
       <h3>Pending Requests</h3>
       <div id="adminRequests">লোড হচ্ছে…</div>
+    </section>
+
+    <section class="panel">
+      <h3>Pending Claim Requests</h3>
+      <p class="muted small">বাস্তব আয় বা নির্ধারিত Reward Budget অনুযায়ী অনুমোদিত Reward-এর পরিমাণ লিখুন।</p>
+      <div id="adminClaims">লোড হচ্ছে…</div>
     </section>
 
     <section class="panel">
@@ -422,6 +570,7 @@ async function adminPage() {
     </section>
   `);
 
+  // Deposit and withdrawal requests
   const { data, error } = await supabase
     .from('transactions')
     .select('id,user_id,type,amount,details,created_at')
@@ -440,8 +589,8 @@ async function adminPage() {
               <small>${esc(x.user_id)}<br>${esc(JSON.stringify(x.details || {}))}</small>
             </div>
             <div>
-              <button class="approve" data-id="${x.id}" data-status="approved">Approve</button>
-              <button class="reject" data-id="${x.id}" data-status="rejected">Reject</button>
+              <button class="approve" data-id="${esc(x.id)}" data-status="approved">Approve</button>
+              <button class="reject" data-id="${esc(x.id)}" data-status="rejected">Reject</button>
             </div>
           </div>
         `).join('')
@@ -462,6 +611,72 @@ async function adminPage() {
     };
   });
 
+  // Claim approval requests
+  const { data: claimData, error: claimError } = await supabase
+    .from('project_claim_requests')
+    .select('id,user_id,user_project_id,created_at')
+    .eq('status', 'pending')
+    .order('created_at');
+
+  const claimBox = document.querySelector('#adminClaims');
+
+  claimBox.innerHTML = claimError
+    ? 'Claim Request লোড হয়নি: ' + esc(claimError.message)
+    : (claimData.length
+      ? claimData.map(c => `
+          <div class="adminrow">
+            <div>
+              <b>Claim Request</b>
+              <small>User: ${esc(c.user_id)}<br>
+              Project ID: ${esc(c.user_project_id)}<br>
+              ${new Date(c.created_at).toLocaleString('bn-BD')}</small>
+            </div>
+            <div>
+              <input type="number" min="0.01" step="0.01"
+                placeholder="Reward ৳" data-reward="${esc(c.id)}">
+              <button class="approve" data-claim-review="${esc(c.id)}" data-approve="yes">Approve</button>
+              <button class="reject" data-claim-review="${esc(c.id)}" data-approve="no">Reject</button>
+            </div>
+          </div>
+        `).join('')
+      : 'Pending Claim নেই।');
+
+  claimBox.querySelectorAll('[data-claim-review]').forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.claimReview;
+      const approve = btn.dataset.approve === 'yes';
+      const amountInput = claimBox.querySelector(`[data-reward="${id}"]`);
+      const amount = approve ? Number(amountInput?.value) : 0;
+
+      if (approve && (!amount || amount <= 0)) {
+        return notice('Approve করার আগে Reward-এর পরিমাণ লিখুন।', true);
+      }
+
+      if (!confirm(approve
+        ? `${money(amount)} Main Balance-এ যোগ করে Approve করবেন?`
+        : 'এই Claim Request Reject করবেন?')) return;
+
+      btn.disabled = true;
+
+      const { error } = await supabase.rpc('review_project_claim', {
+        p_request_id: id,
+        p_approve: approve,
+        p_approved_amount: amount
+      });
+
+      if (error) {
+        notice(error.message, true);
+        btn.disabled = false;
+      } else {
+        notice(approve
+          ? 'Claim Approve হয়েছে এবং Main Balance-এ Reward যোগ হয়েছে।'
+          : 'Claim Reject হয়েছে।');
+        await adminPage();
+      }
+    };
+  });
+
+  // Save payment number
   document.querySelector('#settingsForm').onsubmit = async e => {
     e.preventDefault();
 
@@ -476,6 +691,7 @@ async function adminPage() {
     notice(error?.message || 'পেমেন্ট নম্বর সেভ হয়েছে।', !!error);
   };
 
+  // Add project
   document.querySelector('#projectForm').onsubmit = async e => {
     e.preventDefault();
 
@@ -506,6 +722,7 @@ async function go(p) {
   if (p === 'home') return dashboard();
   if (p === 'deposit' || p === 'withdraw') return formPage(p);
   if (p === 'projects') return projectsPage();
+  if (p === 'myprojects') return myProjectsPage();
   if (p === 'referral') return referralPage();
   if (p === 'admin' && profile.is_admin) return adminPage();
 
