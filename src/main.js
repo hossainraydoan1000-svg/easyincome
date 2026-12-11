@@ -234,7 +234,7 @@ async function loadRecent() {
 
   el.innerHTML = error
     ? 'লেনদেন দেখানো যাচ্ছে না।'
-    : (data.length
+    : (data?.length
       ? data.map(x => `
           <div class="tx">
             <span>${esc(x.type)}
@@ -347,7 +347,6 @@ function formPage(type) {
   };
 }
 
-// Project list and purchase
 async function projectsPage() {
   page('Projects', `
     <section class="panel">
@@ -370,14 +369,16 @@ async function projectsPage() {
     return;
   }
 
-  el.innerHTML = data.length
+  el.innerHTML = data?.length
     ? data.map(p => `
         <article class="project">
           <div>
             <h3>${esc(p.name)}</h3>
             <p>${esc(p.description || '')}</p>
-            <b>${money(p.price)}</b>
+            <b>Project Price: ${money(p.price)}</b>
+            <p>দৈনিক Reward Amount: <b>${money(p.daily_reward)}</b></p>
             <p class="muted small">মেয়াদ: ৪৫ দিন</p>
+            <p class="muted small">Reward Amount তথ্য হিসেবে দেখানো হচ্ছে; এটি নিশ্চিত বা স্বয়ংক্রিয় পেমেন্ট নয়। Claim Admin-এর অনুমোদনসাপেক্ষ।</p>
             <button class="primary" data-buy="${esc(p.id)}">Buy Project</button>
           </div>
           ${p.image_url ? `<img src="${esc(p.image_url)}" alt="">` : ''}
@@ -409,7 +410,6 @@ async function projectsPage() {
   });
 }
 
-// Purchased projects and claim requests
 async function myProjectsPage() {
   page('My Projects', `
     <section class="panel">
@@ -432,7 +432,7 @@ async function myProjectsPage() {
     return;
   }
 
-  if (!data.length) {
+  if (!data?.length) {
     el.textContent = 'আপনি এখনো কোনো Project কেনেননি।';
     return;
   }
@@ -447,6 +447,8 @@ async function myProjectsPage() {
           <h3>${esc(up.projects?.name || 'Project')}</h3>
           <p>${esc(up.projects?.description || '')}</p>
           <p>কেনার মূল্য: <b>${money(up.purchase_price)}</b></p>
+          <p>দৈনিক Reward Amount: <b>${money(up.daily_reward)}</b></p>
+          <p class="muted small">এই Amount নিশ্চিত পেমেন্ট নয়; Claim Admin অনুমোদন করবেন।</p>
           <p class="muted small">
             কেনার তারিখ: ${up.purchased_at ? new Date(up.purchased_at).toLocaleDateString('bn-BD') : '—'}
           </p>
@@ -497,7 +499,7 @@ async function myProjectsPage() {
   current.insertAdjacentHTML('beforeend', `
     <section class="panel">
       <h3>Claim History</h3>
-      ${claims.length ? claims.map(c => `
+      ${claims?.length ? claims.map(c => `
         <div class="tx">
           <span>
             ${new Date(c.created_at).toLocaleDateString('bn-BD')}
@@ -533,6 +535,8 @@ async function referralPage() {
 }
 
 async function adminPage() {
+  if (!profile?.is_admin) return dashboard();
+
   page('Admin Panel', `
     <section class="panel">
       <h3>Pending Requests</h3>
@@ -541,7 +545,7 @@ async function adminPage() {
 
     <section class="panel">
       <h3>Pending Claim Requests</h3>
-      <p class="muted small">বাস্তব আয় বা নির্ধারিত Reward Budget অনুযায়ী অনুমোদিত Reward-এর পরিমাণ লিখুন।</p>
+      <p class="muted small">প্রতিটি Claim যাচাই করে প্রকৃত আয় বা Reward Budget অনুযায়ী অনুমোদিত Amount লিখুন।</p>
       <div id="adminClaims">লোড হচ্ছে…</div>
     </section>
 
@@ -559,12 +563,21 @@ async function adminPage() {
       <form id="projectForm">
         <label>Project Name</label>
         <input name="name" required>
-        <label>Price</label>
-        <input name="price" type="number" min="0" required>
+
+        <label>Project Price (৳)</label>
+        <input name="price" type="number" min="1" step="0.01" required>
+
+        <label>দৈনিক Reward Amount (৳)</label>
+        <input name="daily_reward" type="number" min="0" step="0.01" required placeholder="যেমন ৩০">
+
         <label>Image URL (ঐচ্ছিক)</label>
         <input name="image_url">
+
         <label>Description</label>
         <textarea name="description"></textarea>
+
+        <p class="muted small">দৈনিক Reward Amount তথ্য হিসেবে দেখানো হবে। এটি নিশ্চিত বা স্বয়ংক্রিয় পেমেন্ট নয়। Claim আলাদাভাবে যাচাই করে Approve করতে হবে।</p>
+
         <button class="primary">Add Project</button>
       </form>
     </section>
@@ -580,8 +593,8 @@ async function adminPage() {
   const box = document.querySelector('#adminRequests');
 
   box.innerHTML = error
-    ? 'রিকোয়েস্ট লোড হয়নি।'
-    : (data.length
+    ? 'রিকোয়েস্ট লোড হয়নি: ' + esc(error.message)
+    : (data?.length
       ? data.map(x => `
           <div class="adminrow">
             <div>
@@ -598,20 +611,24 @@ async function adminPage() {
 
   box.querySelectorAll('[data-id]').forEach(b => {
     b.onclick = async () => {
+      b.disabled = true;
+
       const { error } = await supabase.rpc('review_money_request', {
         p_transaction_id: b.dataset.id,
         p_new_status: b.dataset.status
       });
 
-      if (error) notice(error.message, true);
-      else {
+      if (error) {
+        notice(error.message, true);
+        b.disabled = false;
+      } else {
         notice('Request আপডেট হয়েছে।');
-        adminPage();
+        await adminPage();
       }
     };
   });
 
-  // Claim approval requests
+  // Claim requests with customer and project details
   const { data: claimData, error: claimError } = await supabase
     .from('project_claim_requests')
     .select('id,user_id,user_project_id,created_at')
@@ -620,61 +637,96 @@ async function adminPage() {
 
   const claimBox = document.querySelector('#adminClaims');
 
-  claimBox.innerHTML = claimError
-    ? 'Claim Request লোড হয়নি: ' + esc(claimError.message)
-    : (claimData.length
-      ? claimData.map(c => `
-          <div class="adminrow">
-            <div>
-              <b>Claim Request</b>
-              <small>User: ${esc(c.user_id)}<br>
-              Project ID: ${esc(c.user_project_id)}<br>
-              ${new Date(c.created_at).toLocaleString('bn-BD')}</small>
-            </div>
-            <div>
-              <input type="number" min="0.01" step="0.01"
-                placeholder="Reward ৳" data-reward="${esc(c.id)}">
-              <button class="approve" data-claim-review="${esc(c.id)}" data-approve="yes">Approve</button>
-              <button class="reject" data-claim-review="${esc(c.id)}" data-approve="no">Reject</button>
-            </div>
+  if (claimError) {
+    claimBox.textContent = 'Claim Request লোড হয়নি: ' + claimError.message;
+  } else if (!claimData?.length) {
+    claimBox.textContent = 'Pending Claim নেই।';
+  } else {
+    const userIds = [...new Set(claimData.map(c => c.user_id))];
+    const projectIds = [...new Set(claimData.map(c => c.user_project_id))];
+
+    const [profileResult, projectResult] = await Promise.all([
+      supabase.from('profiles')
+        .select('id,full_name')
+        .in('id', userIds),
+
+      supabase.from('user_projects')
+        .select('id,user_id,purchase_price,daily_reward,project_id,projects(name,price)')
+        .in('id', projectIds)
+    ]);
+
+    const profileMap = new Map(
+      (profileResult.data || []).map(p => [p.id, p])
+    );
+
+    const projectMap = new Map(
+      (projectResult.data || []).map(p => [p.id, p])
+    );
+
+    claimBox.innerHTML = claimData.map(c => {
+      const customer = profileMap.get(c.user_id);
+      const boughtProject = projectMap.get(c.user_project_id);
+      const projectName = boughtProject?.projects?.name || 'Project';
+      const projectPrice = boughtProject?.purchase_price ?? boughtProject?.projects?.price ?? 0;
+      const dailyReward = boughtProject?.daily_reward ?? 0;
+
+      return `
+        <div class="adminrow">
+          <div>
+            <b>${esc(customer?.full_name || 'নাম পাওয়া যায়নি')}</b>
+            <small>
+              User ID: ${esc(c.user_id)}<br>
+              Project: ${esc(projectName)}<br>
+              Project Price: ${money(projectPrice)}<br>
+              Daily Reward Amount: ${money(dailyReward)}<br>
+              Claim Date: ${new Date(c.created_at).toLocaleString('bn-BD')}
+            </small>
           </div>
-        `).join('')
-      : 'Pending Claim নেই।');
+          <div>
+            <input type="number" min="0.01" step="0.01"
+              placeholder="Approved Reward ৳" data-reward="${esc(c.id)}">
+            <button class="approve" data-claim-review="${esc(c.id)}" data-approve="yes">Approve</button>
+            <button class="reject" data-claim-review="${esc(c.id)}" data-approve="no">Reject</button>
+          </div>
+        </div>
+      `;
+    }).join('');
 
-  claimBox.querySelectorAll('[data-claim-review]').forEach(btn => {
-    btn.onclick = async () => {
-      const id = btn.dataset.claimReview;
-      const approve = btn.dataset.approve === 'yes';
-      const amountInput = claimBox.querySelector(`[data-reward="${id}"]`);
-      const amount = approve ? Number(amountInput?.value) : 0;
+    claimBox.querySelectorAll('[data-claim-review]').forEach(btn => {
+      btn.onclick = async () => {
+        const id = btn.dataset.claimReview;
+        const approve = btn.dataset.approve === 'yes';
+        const amountInput = claimBox.querySelector(`[data-reward="${id}"]`);
+        const amount = approve ? Number(amountInput?.value) : 0;
 
-      if (approve && (!amount || amount <= 0)) {
-        return notice('Approve করার আগে Reward-এর পরিমাণ লিখুন।', true);
-      }
+        if (approve && (!Number.isFinite(amount) || amount <= 0)) {
+          return notice('Approve করার আগে Reward-এর পরিমাণ লিখুন।', true);
+        }
 
-      if (!confirm(approve
-        ? `${money(amount)} Main Balance-এ যোগ করে Approve করবেন?`
-        : 'এই Claim Request Reject করবেন?')) return;
+        if (!confirm(approve
+          ? `${money(amount)} Main Balance-এ যোগ করে Approve করবেন?`
+          : 'এই Claim Request Reject করবেন?')) return;
 
-      btn.disabled = true;
+        btn.disabled = true;
 
-      const { error } = await supabase.rpc('review_project_claim', {
-        p_request_id: id,
-        p_approve: approve,
-        p_approved_amount: amount
-      });
+        const { error } = await supabase.rpc('review_project_claim', {
+          p_request_id: id,
+          p_approve: approve,
+          p_approved_amount: amount
+        });
 
-      if (error) {
-        notice(error.message, true);
-        btn.disabled = false;
-      } else {
-        notice(approve
-          ? 'Claim Approve হয়েছে এবং Main Balance-এ Reward যোগ হয়েছে।'
-          : 'Claim Reject হয়েছে।');
-        await adminPage();
-      }
-    };
-  });
+        if (error) {
+          notice(error.message, true);
+          btn.disabled = false;
+        } else {
+          notice(approve
+            ? 'Claim Approve হয়েছে এবং Main Balance-এ Reward যোগ হয়েছে।'
+            : 'Claim Reject হয়েছে।');
+          await adminPage();
+        }
+      };
+    });
+  }
 
   // Save payment number
   document.querySelector('#settingsForm').onsubmit = async e => {
@@ -691,22 +743,34 @@ async function adminPage() {
     notice(error?.message || 'পেমেন্ট নম্বর সেভ হয়েছে।', !!error);
   };
 
-  // Add project
+  // Add project with daily reward amount
   document.querySelector('#projectForm').onsubmit = async e => {
     e.preventDefault();
 
     const f = new FormData(e.target);
+    const price = Number(f.get('price'));
+    const dailyReward = Number(f.get('daily_reward'));
+
+    if (!Number.isFinite(price) || price <= 0 ||
+        !Number.isFinite(dailyReward) || dailyReward < 0) {
+      return notice('Project Price ও Daily Reward Amount সঠিকভাবে লিখুন।', true);
+    }
 
     const { error } = await supabase.from('projects').insert({
       name: f.get('name'),
-      price: Number(f.get('price')),
+      price,
+      daily_reward: dailyReward,
       image_url: f.get('image_url') || null,
       description: f.get('description') || '',
       is_active: true
     });
 
     notice(error?.message || 'Project যোগ হয়েছে।', !!error);
-    if (!error) e.target.reset();
+
+    if (!error) {
+      e.target.reset();
+      await adminPage();
+    }
   };
 }
 
