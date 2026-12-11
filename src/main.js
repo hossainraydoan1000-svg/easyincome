@@ -612,16 +612,127 @@ async function myProjectsPage() {
   `);
 }
 
+/* Referral Page with Statistics */
 async function referralPage() {
   page('Referral', `
+    <style>
+      .ref-stats {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 9px;
+        margin: 15px 0;
+      }
+
+      .ref-stat {
+        background: #ecfdf5;
+        border: 1px solid #bbf7d0;
+        border-radius: 10px;
+        padding: 13px 7px;
+        text-align: center;
+        min-width: 0;
+      }
+
+      .ref-stat strong {
+        display: block;
+        color: #15803d;
+        font-size: 23px;
+        margin-bottom: 5px;
+      }
+
+      .ref-stat span {
+        font-size: 11px;
+        color: #166534;
+        font-weight: 600;
+      }
+
+      @media (max-width: 360px) {
+        .ref-stat { padding: 10px 4px; }
+        .ref-stat strong { font-size: 19px; }
+        .ref-stat span { font-size: 10px; }
+      }
+    </style>
+
+    <section class="panel">
+      <h3>আপনার Referral Statistics</h3>
+
+      <div class="ref-stats">
+        <div class="ref-stat">
+          <strong id="totalReferrals">...</strong>
+          <span>মোট রেফার</span>
+        </div>
+
+        <div class="ref-stat">
+          <strong id="successfulReferrals">...</strong>
+          <span>সফল রেফার</span>
+        </div>
+
+        <div class="ref-stat">
+          <strong id="pendingReferrals">...</strong>
+          <span>এখনো সফল হয়নি</span>
+        </div>
+      </div>
+
+      <p class="muted small" id="referralStatsMessage">
+        রেফারের হিসাব লোড হচ্ছে...
+      </p>
+    </section>
+
     <section class="panel">
       <h3>আপনার Referral Code</h3>
       <div class="code">${esc(profile.referral_code || 'তৈরি হয়নি')}</div>
-      <button class="primary" id="copyRef">Copy Referral Code</button>
-      <p>যোগ্য নতুন সদস্যের শর্ত পূরণ হলে Referral Bonus ৳৯৯ যোগ হবে।</p>
-      <p class="muted small">Bonus প্রদানের নিয়ম Admin সেটিংস অনুযায়ী হবে।</p>
+
+      <button class="primary" id="copyRef">
+        Copy Referral Code
+      </button>
+
+      <p>সফল রেফারে ৳৯৯ সরাসরি Main Balance-এ যোগ হবে।</p>
+      <p class="muted small">
+        নতুন সদস্যের প্রথম Deposit Admin অনুমোদন করলে রেফার সফল হিসেবে গণনা হবে।
+      </p>
     </section>
   `);
+
+  const totalEl = document.querySelector('#totalReferrals');
+  const successEl = document.querySelector('#successfulReferrals');
+  const pendingEl = document.querySelector('#pendingReferrals');
+  const messageEl = document.querySelector('#referralStatsMessage');
+
+  try {
+    const [totalResult, successResult] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('id', { count: 'exact', head: true })
+        .eq('referred_by', session.user.id),
+
+      supabase
+        .from('referral_bonus_payments')
+        .select('id', { count: 'exact', head: true })
+        .eq('referrer_user_id', session.user.id)
+    ]);
+
+    if (totalResult.error) throw totalResult.error;
+    if (successResult.error) throw successResult.error;
+
+    const total = totalResult.count || 0;
+    const successful = successResult.count || 0;
+    const pending = Math.max(0, total - successful);
+
+    totalEl.textContent = total;
+    successEl.textContent = successful;
+    pendingEl.textContent = pending;
+
+    messageEl.textContent =
+      'আপনার Referral হিসাব সফলভাবে আপডেট হয়েছে।';
+
+  } catch (err) {
+    totalEl.textContent = '—';
+    successEl.textContent = '—';
+    pendingEl.textContent = '—';
+
+    messageEl.textContent =
+      'রেফার হিসাব লোড হয়নি: ' +
+      (err.message || 'Database permission সমস্যা');
+  }
 
   document.querySelector('#copyRef').onclick = async () => {
     try {
