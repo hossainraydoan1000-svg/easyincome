@@ -9,6 +9,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    env:
+      VITE_SUPABASE_URL: https://gqpgakgkylwopnsakayg.supabase.co
+      VITE_SUPABASE_ANON_KEY: sb_publishable_5AZWE1DIpo_oDpQIytiCqQ_d0WcDiRv
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
