@@ -79,12 +79,8 @@ function noticeBar() {
       }
 
       @keyframes easyIncomeNoticeMove {
-        0% {
-          transform: translateX(100%);
-        }
-        100% {
-          transform: translateX(-100%);
-        }
+        0% { transform: translateX(100%); }
+        100% { transform: translateX(-100%); }
       }
     </style>
 
@@ -612,7 +608,7 @@ async function myProjectsPage() {
   `);
 }
 
-/* Referral Page with Statistics */
+/* Referral Page - Secure Statistics using Supabase RPC */
 async function referralPage() {
   page('Referral', `
     <style>
@@ -698,23 +694,18 @@ async function referralPage() {
   const messageEl = document.querySelector('#referralStatsMessage');
 
   try {
-    const [totalResult, successResult] = await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id', { count: 'exact', head: true })
-        .eq('referred_by', session.user.id),
+    const { data, error } = await supabase.rpc('get_my_referral_stats');
 
-      supabase
-        .from('referral_bonus_payments')
-        .select('id', { count: 'exact', head: true })
-        .eq('referrer_user_id', session.user.id)
-    ]);
+    if (error) throw error;
 
-    if (totalResult.error) throw totalResult.error;
-    if (successResult.error) throw successResult.error;
+    const stats = Array.isArray(data) ? data[0] : data;
 
-    const total = totalResult.count || 0;
-    const successful = successResult.count || 0;
+    if (!stats) {
+      throw new Error('Referral হিসাব পাওয়া যায়নি।');
+    }
+
+    const total = Number(stats.total_referrals || 0);
+    const successful = Number(stats.successful_referrals || 0);
     const pending = Math.max(0, total - successful);
 
     totalEl.textContent = total;
@@ -731,7 +722,9 @@ async function referralPage() {
 
     messageEl.textContent =
       'রেফার হিসাব লোড হয়নি: ' +
-      (err.message || 'Database permission সমস্যা');
+      (err.message || 'Database সমস্যা');
+
+    console.error('Referral statistics error:', err);
   }
 
   document.querySelector('#copyRef').onclick = async () => {
